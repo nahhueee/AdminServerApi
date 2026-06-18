@@ -48,6 +48,13 @@ router.get('/ultima-version/:idApp', async (req:Request, res:Response) => {
 router.get('/ultima-version-frontend/:idApp/:backendVersion', async (req:Request, res:Response) => {
     try{
         const terminal = (req.query.terminal as string) ?? null;
+
+        // Gating por pausa: solo si terminal está presente (no romper clientes viejos sin terminal).
+        if (terminal) {
+            const pausada = await AppsClienteRepo.TerminalPausada({ terminal, idApp: req.params.idApp });
+            if (pausada) return res.status(204).send();
+        }
+
         const release = await ActualizacionRepo.ObtenerUltimaVersionFrontend(req.params.idApp, req.params.backendVersion, terminal);
         // Sin update disponible → 204 No Content (contrato que entiende el updater
         // de Tauri). Devolver `200 null` rompe la deserialización del cliente.
@@ -61,32 +68,45 @@ router.get('/ultima-version-frontend/:idApp/:backendVersion', async (req:Request
 });
 
 router.get('/ultima-version-backend/:idApp/:terminal', async (req:Request, res:Response) => {
-    try{ 
+    try{
         const habilitado = await AppsClienteRepo.TerminalHabilitada({
-        terminal: req.params.terminal,
-        idApp: req.params.idApp
-    });
-
-    if (!habilitado) {
-        return res.status(403).json({
-            error: true,
-            mensaje: 'Terminal no habilitada para actualizar'
+            terminal: req.params.terminal,
+            idApp: req.params.idApp
         });
-    }
 
-    const version = await ActualizacionRepo.ObtenerUltimaVersionBackend(
-        req.params.idApp,
-        req.params.terminal
-    );
+        if (!habilitado) {
+            return res.status(403).json({
+                error: true,
+                mensaje: 'Terminal no habilitada para actualizar'
+            });
+        }
 
-    if (!version) {
-        return res.status(404).json({
-            error: true,
-            mensaje: 'No hay versiones disponibles'
+        // Gating por pausa: terminal sigue operando pero no recibe updates.
+        const pausada = await AppsClienteRepo.TerminalPausada({
+            terminal: req.params.terminal,
+            idApp: req.params.idApp
         });
-    }
 
-    return res.json(version);
+        if (pausada) {
+            return res.status(404).json({
+                error: true,
+                mensaje: 'Terminal pausada'
+            });
+        }
+
+        const version = await ActualizacionRepo.ObtenerUltimaVersionBackend(
+            req.params.idApp,
+            req.params.terminal
+        );
+
+        if (!version) {
+            return res.status(404).json({
+                error: true,
+                mensaje: 'No hay versiones disponibles'
+            });
+        }
+
+        return res.json(version);
 
     } catch(error:any){
         let msg = "Error al obtener la ultima version de la app.";

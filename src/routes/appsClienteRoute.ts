@@ -168,6 +168,53 @@ router.delete('/rollback-front/:terminal/:idApp', async (req:Request, res:Respon
     }
 });
 
+// Pausa updates de una terminal (la terminal sigue operando pero no recibe actualizaciones).
+// El rollback pausa automáticamente; el operador despausa cuando la terminal está lista.
+router.put('/pausar', async (req: Request, res: Response) => {
+    try {
+        const { terminal, idApp } = req.body;
+        if (!terminal || !idApp) return res.status(400).send('terminal e idApp son requeridos');
+        res.json(await AppsClienteRepo.PausarTerminal(terminal, idApp));
+    } catch (error: any) {
+        logger.error('Error al pausar terminal. ' + error.message);
+        res.status(500).send('Error al pausar terminal.');
+    }
+});
+
+router.put('/despausar', async (req: Request, res: Response) => {
+    try {
+        const { terminal, idApp } = req.body;
+        if (!terminal || !idApp) return res.status(400).send('terminal e idApp son requeridos');
+        res.json(await AppsClienteRepo.DespausarTerminal(terminal, idApp));
+    } catch (error: any) {
+        logger.error('Error al despausar terminal. ' + error.message);
+        res.status(500).send('Error al despausar terminal.');
+    }
+});
+
+// Da de alta una terminal como canary, o la reactiva si ya estuvo antes.
+router.put('/marcar-canary', async (req: Request, res: Response) => {
+    try {
+        const { terminal, idApp } = req.body;
+        if (!terminal || !idApp) return res.status(400).send('terminal e idApp son requeridos');
+        res.json(await AppsClienteRepo.MarcarCanary(terminal, idApp));
+    } catch (error: any) {
+        logger.error('Error al marcar terminal como canary. ' + error.message);
+        res.status(500).send('Error al marcar terminal como canary.');
+    }
+});
+
+router.put('/desmarcar-canary', async (req: Request, res: Response) => {
+    try {
+        const { terminal, idApp } = req.body;
+        if (!terminal || !idApp) return res.status(400).send('terminal e idApp son requeridos');
+        res.json(await AppsClienteRepo.DesmarcarCanary(terminal, idApp));
+    } catch (error: any) {
+        logger.error('Error al desmarcar terminal como canary. ' + error.message);
+        res.status(500).send('Error al desmarcar terminal como canary.');
+    }
+});
+
 // Panel de flota: estado de todas las terminales de una app
 router.get('/flota/:idApp', async (req:Request, res:Response) => {
     try{

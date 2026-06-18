@@ -91,7 +91,84 @@ class AppsClienteRepository{
             connection.release();
         }
     }
- 
+
+    async TerminalPausada(data: any): Promise<boolean> {
+        const connection = await db.getConnection();
+        try {
+            const [rows]: any = await connection.query(
+                'SELECT pausado FROM apps_cliente WHERE terminal = ? AND idApp = ?',
+                [data.terminal, data.idApp]
+            );
+            return rows[0]?.pausado === 1;
+        } catch (error: any) {
+            throw error;
+        } finally {
+            connection.release();
+        }
+    }
+
+    async PausarTerminal(terminal: string, idApp: string): Promise<string> {
+        const connection = await db.getConnection();
+        try {
+            await connection.query(
+                'UPDATE apps_cliente SET pausado = 1 WHERE terminal = ? AND idApp = ?',
+                [terminal, idApp]
+            );
+            return 'OK';
+        } catch (error: any) {
+            throw error;
+        } finally {
+            connection.release();
+        }
+    }
+
+    async DespausarTerminal(terminal: string, idApp: string): Promise<string> {
+        const connection = await db.getConnection();
+        try {
+            await connection.query(
+                'UPDATE apps_cliente SET pausado = 0 WHERE terminal = ? AND idApp = ?',
+                [terminal, idApp]
+            );
+            return 'OK';
+        } catch (error: any) {
+            throw error;
+        } finally {
+            connection.release();
+        }
+    }
+
+    // Da de alta la terminal como canary, o la reactiva si ya estuvo antes
+    // (UNIQUE KEY uq_terminal_app permite resolver alta y reactivación con la misma query).
+    async MarcarCanary(terminal: string, idApp: string): Promise<string> {
+        const connection = await db.getConnection();
+        try {
+            await connection.query(
+                'INSERT INTO canary_terminals (terminal, idApp, activo) VALUES (?, ?, 1) ON DUPLICATE KEY UPDATE activo = 1',
+                [terminal, idApp]
+            );
+            return 'OK';
+        } catch (error: any) {
+            throw error;
+        } finally {
+            connection.release();
+        }
+    }
+
+    async DesmarcarCanary(terminal: string, idApp: string): Promise<string> {
+        const connection = await db.getConnection();
+        try {
+            await connection.query(
+                'UPDATE canary_terminals SET activo = 0 WHERE terminal = ? AND idApp = ?',
+                [terminal, idApp]
+            );
+            return 'OK';
+        } catch (error: any) {
+            throw error;
+        } finally {
+            connection.release();
+        }
+    }
+
     async GenerarAppCliente(data:any): Promise<any>{
         const connection = await db.getConnection();
         try {
@@ -218,6 +295,7 @@ class AppsClienteRepository{
     async OrdenarRollback(terminal: string, idApp: string, versionOrigen: string): Promise<void> {
         const connection = await db.getConnection();
         try {
+            await connection.beginTransaction();
             // Cancela órdenes previas pendientes antes de insertar la nueva.
             await connection.query(
                 `UPDATE ordenes_rollback SET estado = 'cancelada'
@@ -229,7 +307,14 @@ class AppsClienteRepository{
                  VALUES (?, ?, ?)`,
                 [terminal, idApp, versionOrigen]
             );
+            // Pausa la terminal: AdminServer no le ofrecerá updates hasta que se despausa.
+            await connection.query(
+                `UPDATE apps_cliente SET pausado = 1 WHERE terminal = ? AND idApp = ?`,
+                [terminal, idApp]
+            );
+            await connection.commit();
         } catch (error: any) {
+            await connection.rollback();
             throw error;
         } finally {
             connection.release();
@@ -256,6 +341,7 @@ class AppsClienteRepository{
     async OrdenarRollbackFront(terminal: string, idApp: string, versionDestino: string, zipUrl: string): Promise<void> {
         const connection = await db.getConnection();
         try {
+            await connection.beginTransaction();
             // Cancela órdenes previas pendientes antes de insertar la nueva.
             await connection.query(
                 `UPDATE ordenes_rollback_front SET estado = 'cancelada'
@@ -267,7 +353,14 @@ class AppsClienteRepository{
                  VALUES (?, ?, ?, ?)`,
                 [terminal, idApp, versionDestino, zipUrl]
             );
+            // Pausa la terminal: AdminServer no le ofrecerá updates hasta que se despausa.
+            await connection.query(
+                `UPDATE apps_cliente SET pausado = 1 WHERE terminal = ? AND idApp = ?`,
+                [terminal, idApp]
+            );
+            await connection.commit();
         } catch (error: any) {
+            await connection.rollback();
             throw error;
         } finally {
             connection.release();
@@ -296,11 +389,12 @@ class AppsClienteRepository{
                 SELECT
                     ac.terminal,
                     ac.habilitado,
+                    ac.pausado,
                     ac.ultimo_heartbeat,
                     c.nombre            AS cliente,
                     c.DNI,
                     h.version_back,
-                    h.version_front,
+                    COALESCE(h.version_front, ac.version_front) AS version_front,
                     h.db_status,
                     h.tiempo_activo,
                     h.errores_recientes,
