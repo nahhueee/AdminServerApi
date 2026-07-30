@@ -3,6 +3,7 @@ export class PagoCliente{
     idCliente?:number;
     monto?:number;
     fecha?:Date;
+    metodoPago?:string;
     obs?:string;
 
     constructor(data?: any) {
@@ -11,6 +12,7 @@ export class PagoCliente{
           this.idCliente = data.idCliente;
           this.monto = data.monto;
           this.fecha = data.fecha;
+          this.metodoPago = data.metodoPago;
           this.obs = data.obs;
         }
     }

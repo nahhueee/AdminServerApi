@@ -2,6 +2,7 @@ import db from '../db';
 import { App } from '../models/App';
 import { Appcliente } from '../models/AppCliente';
 import { Cliente } from '../models/Cliente';
+import { calcularEstado, EstadoCuenta } from '../conf/mensualidades.const';
 
 class ClientesRepository{
 
@@ -19,16 +20,22 @@ class ClientesRepository{
 
             const clientes:Cliente[] = [];
             if (Array.isArray(rows)) {
-                for (let i = 0; i < rows.length; i++) { 
+                // Un solo query para el estado de cuenta de toda la página,
+                // en vez de uno por cliente. Ver handoff §6.5.
+                const estadoCuentaMap = await ObtenerEstadoCuentaMap(connection);
+
+                for (let i = 0; i < rows.length; i++) {
                     const row = rows[i];
-                    
+
                     let cliente:Cliente = new Cliente();
                     cliente.id = row['id'];
                     cliente.nombre = row['nombre'];
                     cliente.DNI = row['DNI'];
                     cliente.email = row['email'];
                     cliente.descripcion = row['descripcion'];
+                    cliente.montoMensual = row['monto_mensual'] != null ? parseFloat(row['monto_mensual']) : undefined;
                     cliente.fechaAlta = row['fechaAlta'];
+                    cliente.estadoCuenta = estadoCuentaMap.get(cliente.id!) ?? 'AL_DIA';
                     cliente.apps = await ObtenerApps(connection, cliente.DNI!);
                     clientes.push(cliente)
                 }
@@ -61,6 +68,7 @@ class ClientesRepository{
                 DNI: row['DNI'],
                 email: row['email'],
                 descripcion: row['descripcion'],
+                montoMensual: row['monto_mensual'] != null ? parseFloat(row['monto_mensual']) : undefined,
                 fechaAlta: row['fechaAlta']
             });
 
@@ -84,8 +92,8 @@ class ClientesRepository{
             if(existe)//Verificamos si ya existe un cliente con el mismo DNI 
                 return "Ya existe un cliente con el mismo DNI.";
             
-            const consulta = "INSERT INTO clientes(DNI, nombre, email, descripcion, fechaAlta) VALUES (?,?,?,?,NOW())";
-            const parametros = [data.DNI, data.nombre.toUpperCase(), data.email, data.descripcion];
+            const consulta = "INSERT INTO clientes(DNI, nombre, email, descripcion, monto_mensual, fechaAlta) VALUES (?,?,?,?,?,NOW())";
+            const parametros = [data.DNI, data.nombre.toUpperCase(), data.email, data.descripcion, data.montoMensual ?? 0];
             
             await connection.query(consulta, parametros);
             return "OK";
@@ -105,11 +113,11 @@ class ClientesRepository{
             if(existe)//Verificamos si ya existe un cliente con el mismo DNI 
                 return "Ya existe un cliente con el mismo DNI.";
             
-            const consulta = `UPDATE clientes 
-                            SET DNI = ?, nombre = ?, email = ?, descripcion = ?
+            const consulta = `UPDATE clientes
+                            SET DNI = ?, nombre = ?, email = ?, descripcion = ?, monto_mensual = ?
                             WHERE id = ? `;
 
-            const parametros = [data.DNI, data.nombre.toUpperCase(), data.email, data.descripcion, data.id];
+            const parametros = [data.DNI, data.nombre.toUpperCase(), data.email, data.descripcion, data.montoMensual ?? 0, data.id];
             await connection.query(consulta, parametros);
             return "OK";
 
@@ -230,6 +238,35 @@ async function ObtenerUltimaVersion(connection, idApp) {
             return "1.0.0";
         }
     }catch(error){
+        throw error;
+    }
+}
+
+// Estado de cuenta = peor estado entre las mensualidades no pagadas del
+// cliente (ver §4 del handoff). Como el estado empeora monotónicamente con
+// los días de atraso, alcanza con la mensualidad impaga más antigua
+// (MIN fecha_vencimiento) por cliente para saber su peor estado — no hace
+// falta traer todas las mensualidades ni una query por cliente.
+async function ObtenerEstadoCuentaMap(connection): Promise<Map<number, EstadoCuenta>> {
+    try {
+        const consulta = `
+            SELECT idCliente, MIN(fecha_vencimiento) AS fecha_vencimiento_min
+            FROM mensualidades
+            WHERE fecha_pago IS NULL
+            GROUP BY idCliente
+        `;
+
+        const [rows]: any = await connection.query(consulta);
+        const mapa = new Map<number, EstadoCuenta>();
+
+        if (Array.isArray(rows)) {
+            for (const row of rows) {
+                mapa.set(row['idCliente'], calcularEstado(row['fecha_vencimiento_min'], null));
+            }
+        }
+
+        return mapa;
+    } catch (error) {
         throw error;
     }
 }

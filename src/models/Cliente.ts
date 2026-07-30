@@ -6,7 +6,9 @@ export class Cliente {
     DNI?:string;
     email?:string;
     descripcion?:string;
+    montoMensual?:number;
     fechaAlta?:Date;
+    estadoCuenta?:string; // calculado en el repo (peor mensualidad impaga), no se persiste
     apps:App[] = [];
 
     constructor(data?: any) {
@@ -16,7 +18,9 @@ export class Cliente {
           this.DNI = data.DNI;
           this.email = data.email;
           this.descripcion = data.descripcion;
+          this.montoMensual = data.montoMensual;
           this.fechaAlta = data.fechaAlta;
+          this.estadoCuenta = data.estadoCuenta;
           this.apps = data.apps;
         }
     }

@@ -1,5 +1,6 @@
 import db from '../db';
 import { PagoCliente } from '../models/PagoCliente';
+import { soloFecha } from '../utils/fechas';
 
 class PagosClienteRepository{
 
@@ -26,6 +27,7 @@ class PagosClienteRepository{
                     pago.idCliente = row['idCliente'];
                     pago.monto = parseFloat(row['monto']);
                     pago.fecha = row['fecha'];
+                    pago.metodoPago = row['metodo_pago'];
                     pago.obs = row['obs'];
 
                     pagos.push(pago)
@@ -44,11 +46,13 @@ class PagosClienteRepository{
     //#region ABM
     async Agregar(data:any): Promise<string>{
         const connection = await db.getConnection();
-        
+
         try {
-            const consulta = "INSERT INTO pagos_cliente(idCliente, monto, fecha, obs) VALUES (?,?,NOW(),?)";
-            const parametros = [data.idCliente, data.monto, data.obs];
-            
+            // fecha es opcional: si no viene, se usa hoy (permite cargar
+            // pagos con fecha pasada sin forzar NOW()).
+            const consulta = "INSERT INTO pagos_cliente(idCliente, monto, fecha, metodo_pago, obs) VALUES (?,?,COALESCE(?, CURDATE()),?,?)";
+            const parametros = [data.idCliente, data.monto, soloFecha(data.fecha), data.metodo_pago, data.obs];
+
             await connection.query(consulta, parametros);
             return "OK";
 
