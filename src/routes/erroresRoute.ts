@@ -6,6 +6,10 @@ const router: Router = Router();
 
 // Ingesta: recibe un batch de errores desde una instalacion.
 // EasySalesApi lo llama cada ~15 minutos con los errores acumulados.
+//
+// schema 2 (EasySalesApi >= la version que agrupa por huella): cada error trae
+// `huella` y detalle tecnico (route/modulo/causa/stack). Los batches sin
+// `schema` son del formato viejo — se aceptan igual, quedan con huella ''.
 router.post('/batch', async (req: Request, res: Response) => {
     try {
         const { terminal, idApp, batch_id, errores } = req.body;
@@ -69,6 +73,23 @@ router.get('/codigo/:idApp/:codigo', async (req: Request, res: Response) => {
     } catch (error: any) {
         logger.error('Error al obtener detalle de error. ' + error.message);
         return res.status(500).json({ error: 'No se pudo obtener el detalle del error' });
+    }
+});
+
+// Drill-down por problema: huellas distintas dentro de un codigo.
+// Nivel intermedio entre /agregado (por codigo) y /codigo (por instalacion):
+// separa "que problema es" de "a quien le pasa".
+router.get('/huellas/:idApp/:codigo', async (req: Request, res: Response) => {
+    try {
+        const idApp  = Number(req.params.idApp);
+        const codigo = req.params.codigo;
+        if (!idApp || !codigo) return res.status(400).json({ error: 'idApp y codigo son requeridos' });
+
+        const rows = await ErroresRepo.ObtenerHuellasPorCodigo(idApp, codigo);
+        return res.json(rows);
+    } catch (error: any) {
+        logger.error('Error al obtener huellas por codigo. ' + error.message);
+        return res.status(500).json({ error: 'No se pudieron obtener las huellas del codigo' });
     }
 });
 
