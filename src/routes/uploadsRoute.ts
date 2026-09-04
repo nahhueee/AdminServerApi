@@ -25,7 +25,7 @@ router.post(
   upload.single('file'),
   async (req, res) => {
     try {
-      const { version, app, idApp, tipo } = req.body;
+      const { version, app, idApp, tipo, mejoras, correcciones } = req.body;
 
       if (!req.file || !version || !app || !idApp || !tipo) {
         return res.status(400).json({ error: 'Datos incompletos' });
@@ -69,7 +69,9 @@ router.post(
         version,
         link,
         tipo,
-        firma
+        firma,
+        mejoras: mejoras || null,
+        correcciones: correcciones || null
       }
       
       const respuesta = await ActualizacionRepo.AgregarDesdeCI(data)
