@@ -71,7 +71,8 @@ router.post(
         tipo,
         firma,
         mejoras: mejoras || null,
-        correcciones: correcciones || null
+        correcciones: correcciones || null,
+        tamanoBytes: req.file.buffer.length
       }
       
       const respuesta = await ActualizacionRepo.AgregarDesdeCI(data)

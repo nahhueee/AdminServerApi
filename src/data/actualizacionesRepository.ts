@@ -219,8 +219,8 @@ class ActualizacionesRepository{
         const connection = await db.getConnection();
 
         try {
-            const consulta = "INSERT INTO actualizaciones(idApp, resumen, mejoras, correcciones, version, link, ambiente, fecha_publicacion, estado, tipo, firma) VALUES (?,?,?,?,?,?,?,?,?,?,?)";
-            const parametros = [data.idApp, data.resumen, data.mejoras ?? null, data.correcciones ?? null, data.version, data.link, 'test', moment(data.fecha_publicacion).format('YYYY-MM-DD'), 'borrador', data.tipo, data.firma];
+            const consulta = "INSERT INTO actualizaciones(idApp, resumen, mejoras, correcciones, version, link, ambiente, fecha_publicacion, estado, tipo, firma, tamano_bytes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)";
+            const parametros = [data.idApp, data.resumen, data.mejoras ?? null, data.correcciones ?? null, data.version, data.link, 'test', moment(data.fecha_publicacion).format('YYYY-MM-DD'), 'borrador', data.tipo, data.firma, data.tamanoBytes ?? null];
 
             await connection.query(consulta, parametros);
             return "OK";
