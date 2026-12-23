@@ -19,6 +19,7 @@ router.post('/', async (req: Request, res: Response) => {
             ok:            true,
             rollback:      respuesta.rollback,
             rollbackFront: respuesta.rollbackFront,
+            pausado:       respuesta.pausado,
         });
 
     } catch (error: any) {

@@ -1,5 +1,6 @@
 import db from '../db';
 import { randomUUID } from 'crypto';
+import { PuestoFlota } from '../models/Puesto';
 
 class AppsClienteRepository{
 
@@ -175,8 +176,10 @@ class AppsClienteRepository{
             let existeAppCliente = await ValidarExistencia(connection, data);
             if(!existeAppCliente){//Verificamos si ya existe una app para este cliente
                 const terminal = randomUUID();
-                const consulta = "INSERT INTO apps_cliente(DNI, idApp, terminal, habilitado) VALUES (?,?,?,?)";
-                const parametros = [data.dni, data.idApp, terminal, 1];
+                const [cli]: any = await connection.query("SELECT id FROM clientes WHERE DNI = ? LIMIT 1", [data.dni]);
+                const idCliente = cli[0]?.id ?? null;
+                const consulta = "INSERT INTO apps_cliente(idCliente, DNI, idApp, terminal, habilitado) VALUES (?,?,?,?,?)";
+                const parametros = [idCliente, data.dni, data.idApp, terminal, 1];
                 
                 //Insertamos la app 
                 await connection.query(consulta, parametros);
@@ -382,6 +385,33 @@ class AppsClienteRepository{
         }
     }
 
+    // Puestos (PCs) de una terminal, el mas recientemente visto primero.
+    async ObtenerPuestos(terminal: string, idApp: string): Promise<PuestoFlota[]> {
+        const connection = await db.getConnection();
+        try {
+            const [rows]: any = await connection.query(
+                `SELECT puestoId, nombre, hostname, so, version_front, es_servidor, ultimo_visto,
+                        (ultimo_visto >= NOW() - INTERVAL 24 HOUR) AS activo
+                 FROM puestos
+                 WHERE terminal = ? AND idApp = ?
+                 ORDER BY ultimo_visto DESC`,
+                [terminal, idApp]
+            );
+            return rows.map((r: any) => ({
+                puestoId:     r.puestoId,
+                nombre:       r.nombre,
+                hostname:     r.hostname,
+                so:           r.so,
+                versionFront: r.version_front,
+                esServidor:   !!r.es_servidor,
+                ultimoVisto:  r.ultimo_visto,
+                activo:       !!r.activo,
+            }));
+        } finally {
+            connection.release();
+        }
+    }
+
     async ObtenerFlota(idApp: string) {
         const connection = await db.getConnection();
         try {
@@ -399,6 +429,11 @@ class AppsClienteRepository{
                     h.tiempo_activo,
                     h.errores_recientes,
                     h.terminales_lan_activas,
+                    (SELECT COUNT(*) FROM puestos p
+                      WHERE p.terminal = ac.terminal AND p.idApp = ac.idApp) AS puestos_total,
+                    (SELECT COUNT(*) FROM puestos p
+                      WHERE p.terminal = ac.terminal AND p.idApp = ac.idApp
+                        AND p.ultimo_visto >= NOW() - INTERVAL 24 HOUR) AS puestos_activos,
                     h.ultimo_backup_fecha,
                     h.ultimo_backup_ok,
                     h.confirmacion_front_pendiente,

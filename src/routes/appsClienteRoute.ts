@@ -215,6 +215,17 @@ router.put('/desmarcar-canary', async (req: Request, res: Response) => {
     }
 });
 
+// Puestos (PCs) de una terminal
+router.get('/puestos/:terminal/:idApp', async (req:Request, res:Response) => {
+    try{
+        res.json(await AppsClienteRepo.ObtenerPuestos(req.params.terminal, req.params.idApp));
+    } catch(error:any){
+        let msg = "Error al obtener los puestos de la terminal.";
+        logger.error(msg + " " + error.message);
+        res.status(500).send(msg);
+    }
+});
+
 // Panel de flota: estado de todas las terminales de una app
 router.get('/flota/:idApp', async (req:Request, res:Response) => {
     try{

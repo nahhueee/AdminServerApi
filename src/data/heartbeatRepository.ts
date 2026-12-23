@@ -1,8 +1,19 @@
 import db from '../db';
+import logger from '../log/logger';
 
 export interface HeartbeatRespuesta {
     rollback:      true | null;
     rollbackFront: { version: string; zipUrl: string } | null;
+    pausado:       boolean;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_PUESTOS = 50;
+
+function recortar(valor: any, largo: number): string | null {
+    if (typeof valor !== 'string') return null;
+    const v = valor.trim().slice(0, largo);
+    return v.length > 0 ? v : null;
 }
 
 class HeartbeatRepository {
@@ -92,6 +103,14 @@ class HeartbeatRepository {
                 }
             }
 
+            // Puestos (PCs) de la terminal. Nunca hace fallar el heartbeat:
+            // las instrucciones de rollback se tienen que devolver igual.
+            try {
+                await this.guardarPuestos(connection, data.terminal, data.idApp, data.puestos);
+            } catch (e: any) {
+                logger.error('Error al guardar los puestos del heartbeat. ' + e.message);
+            }
+
             // --- Rollback de BACKEND ---------------------------------------
             const [rows]: any = await connection.query(
                 `SELECT id, version_origen FROM ordenes_rollback
@@ -127,17 +146,68 @@ class HeartbeatRepository {
             );
             const ordenFront = rowsFront[0] ?? null;
 
+            // --- Pausa de actualizaciones ----------------------------------
+            const [rowsPausa]: any = await connection.query(
+                `SELECT pausado FROM apps_cliente WHERE terminal = ? AND idApp = ? LIMIT 1`,
+                [data.terminal, data.idApp]
+            );
+
             return {
                 rollback,
                 rollbackFront: ordenFront
                     ? { version: ordenFront.version_destino, zipUrl: ordenFront.zip_url }
                     : null,
+                pausado: !!rowsPausa[0]?.pausado,
             };
 
         } catch (error: any) {
             throw error;
         } finally {
             connection.release();
+        }
+    }
+
+    // Upsert de la lista de puestos que manda la terminal. Si no viene o no es
+    // un array (terminal sin actualizar) no hace nada. Nunca borra puestos.
+    private async guardarPuestos(connection: any, terminal: string, idApp: number, puestos: any): Promise<void> {
+        if (!Array.isArray(puestos)) return;
+
+        for (const p of puestos.slice(0, MAX_PUESTOS)) {
+            if (!p || typeof p !== 'object' || typeof p.id !== 'string' || !UUID_RE.test(p.id)) {
+                logger.warn('Heartbeat: puesto descartado por formato invalido. terminal=' + terminal);
+                continue;
+            }
+
+            const seg = Number.isInteger(p.segundosDesdeVisto) && p.segundosDesdeVisto >= 0
+                ? p.segundosDesdeVisto : null;
+
+            await connection.query(
+                `INSERT INTO puestos
+                    (terminal, idApp, puestoId, nombre, hostname, so, version_front,
+                     es_servidor, ultimo_visto)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?,
+                         IF(? IS NULL, NULL, NOW() - INTERVAL ? SECOND))
+                 ON DUPLICATE KEY UPDATE
+                    nombre        = VALUES(nombre),
+                    hostname      = VALUES(hostname),
+                    so            = VALUES(so),
+                    version_front = VALUES(version_front),
+                    es_servidor   = VALUES(es_servidor),
+                    ultimo_visto  = VALUES(ultimo_visto),
+                    fecha_reporte = NOW()`,
+                [
+                    terminal,
+                    idApp,
+                    p.id.toLowerCase(),
+                    recortar(p.nombre, 60),
+                    recortar(p.hostname, 100),
+                    recortar(p.so, 100),
+                    recortar(p.versionFront, 20),
+                    p.esServidor ? 1 : 0,
+                    seg,
+                    seg,
+                ]
+            );
         }
     }
 }
