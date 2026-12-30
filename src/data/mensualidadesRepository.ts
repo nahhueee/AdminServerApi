@@ -112,8 +112,8 @@ class MensualidadesRepository{
     //#endregion
 
     //#region Generación
-    // Genera la mensualidad del mes en curso para todos los clientes activos
-    // con monto_mensual > 0. Idempotente por UNIQUE(idCliente, periodo):
+    // Genera la mensualidad del mes en curso para todos los clientes activos:
+    // una por comercio, con la suma de sus terminales habilitadas (si es > 0). Idempotente por UNIQUE(idCliente, periodo):
     // INSERT IGNORE no duplica si ya corrió antes en el mes.
     async generarMesActual(): Promise<void>{
         const connection = await db.getConnection();
@@ -124,12 +124,14 @@ class MensualidadesRepository{
                 SELECT
                     c.id,
                     DATE_FORMAT(CURDATE(), '%Y-%m-01') AS periodo,
-                    c.monto_mensual,
+                    SUM(ac.monto_mensual),
                     DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL (? - 1) DAY) AS fecha_vencimiento,
                     NOW()
                 FROM clientes c
+                INNER JOIN apps_cliente ac ON ac.idCliente = c.id AND ac.habilitado = 1
                 WHERE c.fechaBaja IS NULL
-                  AND c.monto_mensual > 0
+                GROUP BY c.id
+                HAVING SUM(ac.monto_mensual) > 0
             `;
 
             await connection.query(consulta, [DIA_VENCIMIENTO]);
@@ -153,13 +155,15 @@ class MensualidadesRepository{
                 SELECT
                     c.id,
                     DATE_FORMAT(CURDATE(), '%Y-%m-01') AS periodo,
-                    c.monto_mensual,
+                    SUM(ac.monto_mensual),
                     DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL (? - 1) DAY) AS fecha_vencimiento,
                     NOW()
                 FROM clientes c
+                INNER JOIN apps_cliente ac ON ac.idCliente = c.id AND ac.habilitado = 1
                 WHERE c.id = ?
                   AND c.fechaBaja IS NULL
-                  AND c.monto_mensual > 0
+                GROUP BY c.id
+                HAVING SUM(ac.monto_mensual) > 0
             `;
 
             await connection.query(consulta, [DIA_VENCIMIENTO, idCliente]);

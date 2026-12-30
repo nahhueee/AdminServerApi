@@ -1,6 +1,16 @@
 import db from '../db';
 import { randomUUID } from 'crypto';
 import { PuestoFlota } from '../models/Puesto';
+import { ErrorNegocio } from '../utils/errorNegocio';
+
+// Una terminal sin nombre se muestra como "Principal" (handoff multisucursal §3).
+const NOMBRE_SIN_ASIGNAR = 'Principal';
+
+// Backups (alias b) de la terminal ac. Los que no tienen terminal son de instalaciones
+// viejas y se le atribuyen solo a la primera terminal del comercio.
+const BACKUPS_DE_LA_TERMINAL = `b.idApp = ac.idApp AND (b.terminal = ac.terminal
+    OR (b.terminal IS NULL AND b.DNI = ac.DNI
+        AND ac.id = (SELECT MIN(p.id) FROM apps_cliente p WHERE p.DNI = ac.DNI AND p.idApp = ac.idApp)))`;
 
 class AppsClienteRepository{
 
@@ -35,7 +45,8 @@ class AppsClienteRepository{
         try {
             let consulta = "SELECT ac.id, ac.terminal, ac.habilitado, c.DNI, c.nombre cliente FROM apps_cliente ac " +
                            "INNER JOIN clientes c on ac.DNI = c.DNI " +
-                           "WHERE ac.DNI = ? && ac.idApp = ? ";
+                           "WHERE ac.DNI = ? && ac.idApp = ? " +
+                           "ORDER BY ac.id";
 
             const rows = await connection.query(consulta, [data.dni, data.idApp]);
             if(rows[0][0]){
@@ -196,6 +207,120 @@ class AppsClienteRepository{
             connection.release();
         }
     }
+
+    //#region Multisucursal
+    async ObtenerTerminales(dni: string, idApp: string): Promise<any[]> {
+        const [rows]: any = await db.query(
+            `SELECT terminal, nombre, habilitado, ultimo_heartbeat,
+                    (ultimo_heartbeat >= NOW() - INTERVAL 24 HOUR) AS viva
+             FROM apps_cliente
+             WHERE DNI = ? AND idApp = ?
+             ORDER BY id`,
+            [dni, idApp]
+        );
+        return rows.map((r: any) => ({
+            terminal: r.terminal,
+            nombre: r.nombre,
+            habilitado: r.habilitado,
+            ultimoHeartbeat: r.ultimo_heartbeat,
+            vivaEnOtraPc: r.viva === 1
+        }));
+    }
+
+    // Alta de una sucursal aunque el comercio ya tenga otras. La primera nace
+    // habilitada; las siguientes, deshabilitadas y pendientes de habilitar.
+    async GenerarSucursal(data: any): Promise<any> {
+        const nombre = ValidarNombre(data.nombre);
+        const connection = await db.getConnection();
+        try {
+            await connection.beginTransaction();
+
+            // El lock sobre el comercio serializa dos altas simultáneas.
+            const [clientes]: any = await connection.query(
+                'SELECT id, DNI, nombre FROM clientes WHERE DNI = ? LIMIT 1 FOR UPDATE', [data.dni]
+            );
+            const cliente = clientes[0];
+            if (!cliente) throw new ErrorNegocio(400, 'CLIENTE_NO_ENCONTRADO', 'No existe un cliente con ese DNI.');
+
+            const [terminales]: any = await connection.query(
+                'SELECT nombre FROM apps_cliente WHERE DNI = ? AND idApp = ?', [data.dni, data.idApp]
+            );
+            await VerificarNombreLibre(connection, nombre, data.dni, data.idApp);
+
+            const primera = terminales.length === 0;
+            const terminal = randomUUID();
+            const [resultado]: any = await connection.query(
+                `INSERT INTO apps_cliente(idCliente, DNI, idApp, terminal, nombre, habilitado, pendiente)
+                 VALUES (?,?,?,?,?,?,?)`,
+                [cliente.id, data.dni, data.idApp, terminal, nombre, primera ? 1 : 0, primera ? 0 : 1]
+            );
+
+            await connection.commit();
+            return {
+                id: resultado.insertId, terminal, nombre, habilitado: primera ? 1 : 0,
+                DNI: cliente.DNI, cliente: cliente.nombre
+            };
+
+        } catch (error: any) {
+            await connection.rollback();
+            throw error;
+        } finally {
+            connection.release();
+        }
+    }
+
+    // Cambia una sola terminal (a diferencia de ActualizarEstadoTerminal, que va por DNI).
+    async ActualizarTerminal(data: any): Promise<string> {
+        const connection = await db.getConnection();
+        try {
+            await connection.beginTransaction();
+
+            const [rows]: any = await connection.query(
+                'SELECT id, DNI FROM apps_cliente WHERE terminal = ? AND idApp = ? FOR UPDATE',
+                [data.terminal, data.idApp]
+            );
+            const actual = rows[0];
+            if (!actual) throw new ErrorNegocio(404, 'TERMINAL_NO_ENCONTRADA', 'No existe la terminal.');
+
+            // null = no cambia esa columna
+            let nombre: string | null = null;
+            if (data.nombre !== undefined) {
+                nombre = ValidarNombre(data.nombre);
+                await VerificarNombreLibre(connection, nombre, actual.DNI, data.idApp, actual.id);
+            }
+            const habilitado = data.habilitado === undefined ? null : (data.habilitado ? 1 : 0);
+            const monto = data.montoMensual ?? null;
+            if (monto !== null && (typeof monto !== 'number' || !Number.isFinite(monto) || monto < 0))
+                throw new ErrorNegocio(400, 'MONTO_INVALIDO', 'El monto mensual no es válido.');
+
+            await connection.query(
+                `UPDATE apps_cliente
+                 SET nombre        = COALESCE(?, nombre),
+                     habilitado    = COALESCE(?, habilitado),
+                     pendiente     = IF(? = 1, 0, pendiente),
+                     monto_mensual = COALESCE(?, monto_mensual)
+                 WHERE id = ?`,
+                [nombre, habilitado, habilitado, monto, actual.id]
+            );
+
+            await connection.commit();
+            return 'OK';
+
+        } catch (error: any) {
+            await connection.rollback();
+            throw error;
+        } finally {
+            connection.release();
+        }
+    }
+
+    async ContarPendientes(): Promise<{ total: number }> {
+        const [rows]: any = await db.query(
+            'SELECT COUNT(*) AS total FROM apps_cliente WHERE pendiente = 1 AND habilitado = 0'
+        );
+        return { total: rows[0].total };
+    }
+    //#endregion
 
     //Quitar luego
     async InformarActualizacion(DNI:string, idApp:string, version:string): Promise<any>{
@@ -418,6 +543,7 @@ class AppsClienteRepository{
             const sql = `
                 SELECT
                     ac.terminal,
+                    ac.nombre,
                     ac.habilitado,
                     ac.pausado,
                     ac.ultimo_heartbeat,
@@ -447,8 +573,8 @@ class AppsClienteRepository{
                     evf.error        AS evento_front_error,
                     evf.fecha        AS evento_front_fecha,
                     (ct.terminal IS NOT NULL) AS es_canary,
-                    COALESCE(bk.total_backups, 0) AS total_backups,
-                    bk.ultimo_backup,
+                    (SELECT COUNT(*) FROM backups_registro b WHERE ${BACKUPS_DE_LA_TERMINAL}) AS total_backups,
+                    (SELECT MAX(b.fecha) FROM backups_registro b WHERE ${BACKUPS_DE_LA_TERMINAL}) AS ultimo_backup,
                     br_lat.validacion_estado  AS backup_validacion_estado,
                     br_lat.validacion_detalle AS backup_validacion_detalle
                 FROM apps_cliente ac
@@ -486,26 +612,13 @@ class AppsClienteRepository{
                     ON  ct.terminal = ac.terminal
                     AND ct.idApp    = ac.idApp
                     AND ct.activo   = 1
-                LEFT JOIN (
-                    SELECT DNI, idApp,
-                           COUNT(*)   AS total_backups,
-                           MAX(fecha) AS ultimo_backup
-                    FROM backups_registro
-                    WHERE idApp = ?
-                    GROUP BY DNI, idApp
-                ) bk ON bk.DNI = c.DNI AND bk.idApp = ac.idApp
                 LEFT JOIN backups_registro br_lat
-                    ON  br_lat.DNI   = c.DNI
-                    AND br_lat.idApp = ac.idApp
-                    AND br_lat.id = (
-                        SELECT MAX(id) FROM backups_registro
-                        WHERE DNI = c.DNI AND idApp = ac.idApp
-                    )
+                    ON br_lat.id = (SELECT MAX(b.id) FROM backups_registro b WHERE ${BACKUPS_DE_LA_TERMINAL})
                 WHERE ac.idApp = ?
                 ORDER BY c.nombre ASC
             `;
 
-            const [rows] = await connection.query(sql, [idApp, idApp, idApp]);
+            const [rows] = await connection.query(sql, [idApp, idApp]);
             return rows;
 
         } catch (error: any) {
@@ -527,6 +640,24 @@ async function ValidarExistencia(connection, data:any):Promise<boolean>{
     } catch (error) {
         throw error; 
     }
+}
+
+function ValidarNombre(valor: any): string {
+    const nombre = typeof valor === 'string' ? valor.trim() : '';
+    if (nombre.length < 1 || nombre.length > 60)
+        throw new ErrorNegocio(400, 'NOMBRE_INVALIDO', 'El nombre de la sucursal debe tener entre 1 y 60 caracteres.');
+    return nombre;
+}
+
+// El nombre no se repite dentro del mismo comercio y app. La terminal sin nombre ocupa "Principal".
+async function VerificarNombreLibre(connection: any, nombre: string, dni: any, idApp: any, idPropio: number = 0) {
+    const [rows]: any = await connection.query(
+        `SELECT id FROM apps_cliente
+         WHERE DNI = ? AND idApp = ? AND id <> ? AND COALESCE(nombre, ?) = ? LIMIT 1`,
+        [dni, idApp, idPropio, NOMBRE_SIN_ASIGNAR, nombre]
+    );
+    if (rows.length > 0)
+        throw new ErrorNegocio(400, 'NOMBRE_DUPLICADO', 'Ya existe una sucursal con ese nombre.');
 }
 
 export const AppsClienteRepo = new AppsClienteRepository();

@@ -1,6 +1,7 @@
 import {AppsClienteRepo} from '../data/appsClienteRepository';
 import {Router, Request, Response} from 'express';
 import logger from '../log/logger';
+import { ErrorNegocio } from '../utils/errorNegocio';
 const router : Router  = Router();
 
 //Obtiene la terminal del cliente asociada a su DNI, para una app especifica
@@ -52,8 +53,15 @@ router.get('/habilitado/:terminal/:idApp', async (req:Request, res:Response) => 
 //Genera una nueva terminal para el usuario y su mac
 router.post('/generar', async (req:Request, res:Response) => {
     try{ 
+        // Sin `nueva` es el alta de las instalaciones viejas: no cambia.
+        if(req.body.nueva === true)
+            return res.json(await AppsClienteRepo.GenerarSucursal(req.body));
+
         res.json(await AppsClienteRepo.GenerarAppCliente(req.body));
     } catch(error:any){
+        if(error instanceof ErrorNegocio)
+            return res.status(error.status).json({code: error.code, message: error.message});
+
         let msg = "Error al intentar generar una nueva app para el cliente.";
         logger.error(msg + " " + error.message);
         res.status(500).send(msg);
@@ -237,6 +245,44 @@ router.get('/flota/:idApp', async (req:Request, res:Response) => {
     }
 });
 
+
+// Terminales (sucursales) de un comercio para una app
+router.get('/terminales/:dni/:idApp', async (req:Request, res:Response) => {
+    try{
+        res.json(await AppsClienteRepo.ObtenerTerminales(req.params.dni, req.params.idApp));
+    } catch(error:any){
+        let msg = "Error al obtener las terminales del cliente.";
+        logger.error(msg + " " + error.message);
+        res.status(500).send(msg);
+    }
+});
+
+// Cambia nombre, habilitación o monto de UNA terminal (panel)
+router.put('/actualizar-terminal', async (req:Request, res:Response) => {
+    try{
+        const { terminal, idApp } = req.body;
+        if (!terminal || !idApp) return res.status(400).send('terminal e idApp son requeridos');
+        res.json(await AppsClienteRepo.ActualizarTerminal(req.body));
+    } catch(error:any){
+        if(error instanceof ErrorNegocio)
+            return res.status(error.status).json({code: error.code, message: error.message});
+
+        let msg = "Error al actualizar la terminal.";
+        logger.error(msg + " " + error.message);
+        res.status(500).send(msg);
+    }
+});
+
+// Sucursales creadas que todavía no se habilitaron nunca
+router.get('/pendientes', async (req:Request, res:Response) => {
+    try{
+        res.json(await AppsClienteRepo.ContarPendientes());
+    } catch(error:any){
+        let msg = "Error al contar las sucursales pendientes.";
+        logger.error(msg + " " + error.message);
+        res.status(500).send(msg);
+    }
+});
 
 // Export the router
 export default router;

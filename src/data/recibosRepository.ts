@@ -41,7 +41,11 @@ class RecibosRepository{
                 metodoPago: datos.metodoPago ?? null,
                 fecha: datos.fecha,
                 tipo,
-                refId
+                refId,
+                // Detalle por sucursal (solo mensualidades; ver ObtenerDetalleSucursales)
+                detalle: tipo === 'mensualidad'
+                    ? await ObtenerDetalleSucursales(connection, datos.idCliente, datos.monto)
+                    : undefined
             };
 
             const consulta = `
@@ -105,6 +109,19 @@ const SUBQUERY_PRODUCTO = `(
     WHERE ac.DNI = c.DNI
     ORDER BY ac.id DESC LIMIT 1
 ) AS producto`;
+
+// Sucursales habilitadas del comercio y su monto. Si no suman el monto de la
+// mensualidad (cambió un monto, o se editó a mano) no se informa detalle: sería falso.
+async function ObtenerDetalleSucursales(connection, idCliente:number, total:number): Promise<{nombre:string, monto:number}[]|undefined> {
+    const [rows]: any = await connection.query(
+        `SELECT COALESCE(nombre, 'Principal') AS nombre, monto_mensual
+         FROM apps_cliente WHERE idCliente = ? AND habilitado = 1 ORDER BY id`,
+        [idCliente]
+    );
+    const detalle = rows.map((r: any) => ({ nombre: r.nombre, monto: parseFloat(r.monto_mensual) }));
+    const suma = detalle.reduce((s: number, d: any) => s + d.monto, 0);
+    return Math.abs(suma - total) < 0.01 ? detalle : undefined;
+}
 
 async function ObtenerDatosMensualidad(connection, id:number): Promise<any>{
     const consulta = `

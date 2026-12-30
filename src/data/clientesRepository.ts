@@ -209,6 +209,9 @@ async function ObtenerApps(connection, DNI:string){
                 aplicacion.version = row['version'];
                 aplicacion.actualizacion = row['actualizacion'];
                 aplicacion.habilitado = row['habilitado'] == 1 ? true : false;
+                aplicacion.nombre = row['nombre'];
+                aplicacion.montoMensual = parseFloat(row['monto_mensual']);
+                aplicacion.pendiente = row['pendiente'] == 1 && row['habilitado'] != 1;
                
                 aplicacion.app = new App({
                     id: row['idApp'],

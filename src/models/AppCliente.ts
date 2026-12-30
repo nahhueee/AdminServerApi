@@ -8,6 +8,9 @@ export class Appcliente {
     version?:string;
     actualizacion?:Date;
     habilitado?:boolean;
+    nombre?:string;
+    montoMensual?:number;
+    pendiente?:boolean;
 
     constructor(data?: any) {
         if (data) {
@@ -18,6 +21,9 @@ export class Appcliente {
           this.version = data.version;
           this.actualizacion = data.actualizacion;
           this.habilitado = data.habilitado;
+          this.nombre = data.nombre;
+          this.montoMensual = data.montoMensual;
+          this.pendiente = data.pendiente;
         }
     }
 }
